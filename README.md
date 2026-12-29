@@ -1,4 +1,4 @@
-# 酒果 v0.3.0
+# 酒果 v0.4.0
 
 在 SillyTavern 和支持第三方扩展的 TauriTavern 里，刷一刷已经收藏的角色卡，看看会遇见谁。
 
@@ -26,3 +26,21 @@ https://github.com/tomatomatoooo/jiuguo
 - 试吃对话临时保存，退出前可从转发菜单另存或回酒馆接着聊。正式建档会写入酒馆，建议先用测试角色验证。
 
 仅支持部分静态美化、预设和世界书规则。客户端对脚本、网络和存档接口的支持各有差异。更新可使用酒馆扩展管理中的更新功能。
+
+## v0.4.0 更新
+
+- 新增「诗集」，重做「夜读」「银幕留声」「海边来信」。保留短视频皮肤，五套内置皮肤可在菜单中预览、试穿和应用。
+- 导入备注：成功导入含重导、覆盖、批量追加时可提醒；保留未保存草稿和已有备注，避免误覆盖。
+- 统一搜索：主动提交，按卡聚合名称、剧情、开场和备注命中，支持组合词、排除词及精确跳转。
+- 双渠道更新检测可查询当前公开版本。正式签名公钥和支持安全写入、回退的宿主接口尚未配置；当前请通过酒馆扩展管理手动更新，不会无签名自动安装。
+- 已通过单元和隔离模拟宿主检查；TT iOS 真机及日用 ST 尚未验证。
+
+## 美术及字体
+
+酒果的原创钢笔淡彩静态素材使用 Pencil Case 绘制，仅供非商业使用。未获权利人书面许可，不得用于商业用途。
+
+Required Notice: pencil-case — hand-built drawing skills by 盏 & North. https://github.com/Qizhan7/pencil-case
+
+Pencil Case: [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) · [作者许可与署名](https://github.com/Qizhan7/pencil-case/blob/9bb75d1bdcd2b3f62edc804d751ac53f43c6c85d/LICENSE)。
+
+海边来信所用猫啃硬笔楷书字体遵循 SIL Open Font License 1.1，字体许可及作者声明随脚本内嵌。
