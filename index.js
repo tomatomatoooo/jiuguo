@@ -1,6 +1,6 @@
 // Shared host adapter. Installer is evaluated once in the extension or helper realm.
 (()=>{
-  const releaseConfig={"version":"0.4.1","repository":"tomatomatoooo/jiuguo","publicKey":""};
+  const releaseConfig={"version":"0.4.2","repository":"tomatomatoooo/jiuguo","publicKey":""};
   const owner=window;
   const host=owner.parent!==owner && owner.parent.SillyTavern ? owner.parent : owner;
   const doc=host.document;
@@ -3344,11 +3344,11 @@ async function officialFile(name,signal,max=65536){
   return bytes;
 }
 async function fetchNotice(signal){
-  const bytes=await officialFile('update.json',signal);
+  const bytes=useHostUpdate()?null:await officialFile('update.json',signal);
   if(!bytes){
     const manifest=JSON.parse(decodeFile(await officialFile('manifest.json',signal)));
     requireUpdate(manifest.display_name==='酒果'&&manifest.js==='index.js'&&versionPattern.test(manifest.version));
-    return {version:manifest.version,notes:'仓库尚无签名清单，请手动更新。'};
+    return {version:manifest.version,native:useHostUpdate(),notes:useHostUpdate()?'':'仓库尚无签名清单，请手动更新。'};
   }
   const {payload,signature}=JSON.parse(decodeFile(bytes)),raw=unbase64(payload);
   const data=JSON.parse(decodeFile(raw));
@@ -3452,7 +3452,41 @@ async function installExtension(adapter,source,manifest,version){
   }
   await writeInstallState({...state,phase:'written'});
 }
+function useHostUpdate(){
+  return channel==='extension'&&!hosted.verifiedExtension;
+}
+async function pullJiuguo(signal){
+  const ctx=getContext();
+  async function read(path,body){
+    const r=await client.fetch(path,{signal,redirect:'error',cache:'no-store',
+      ...(body?{method:'POST',headers:ctx.getRequestHeaders(),body:JSON.stringify(body)}:{})});
+    requireUpdate(r.ok);
+    return r.json();
+  }
+  const matches=(await read('/api/extensions/discover')).filter(x=>x.name==='third-party/jiuguo');
+  requireUpdate(matches.length===1&&['local','global'].includes(matches[0].type));
+  const body={extensionName:'jiuguo',global:matches[0].type==='global'};
+  const inspect=async()=>{
+    const data=await read('/api/extensions/version',body);
+    requireUpdate(data.currentBranchName==='main'&&typeof data.remoteUrl==='string'&&
+      data.remoteUrl.replace(/\/$/,'').replace(/\.git$/,'')==='https://github.com/'+repo&&
+      typeof data.isUpToDate==='boolean'&&data.currentCommitHash);
+    return data;
+  };
+  const before=await inspect();
+  if(!before.isUpToDate){
+    ensureIdle();
+    await read('/api/extensions/update',body);
+    const after=await inspect();
+    requireUpdate(after.isUpToDate&&after.currentCommitHash!==before.currentCommitHash);
+  }
+  const file=await read('/scripts/extensions/third-party/jiuguo/manifest.json?t='+Date.now());
+  requireUpdate(file.display_name==='酒果'&&file.js==='index.js'&&versionPattern.test(file.version)&&newer(file.version));
+  installation={version:file.version,from:releaseConfig.version,phase:'written'};
+  if(db)await writeInstallState(installation).catch(()=>{});
+}
 function installSupported(){
+  if(useHostUpdate())return typeof getContext()?.getRequestHeaders==='function';
   if(!client.navigator.locks?.request||!db)return false;
   if(channel==='helper')return ['getScriptId','getScriptTrees','updateScriptTreesWith'].every(k=>typeof owner[k]==='function');
   return ['inspect','backup','installVerified','restore'].every(k=>typeof hosted.verifiedExtension?.[k]==='function');
@@ -3464,14 +3498,15 @@ function updateBusy(){
 async function installVerified(info){
   if(installing||disposed)return;
   if(updateBusy())return updatePanel('请先结束生成、保存试吃和草稿，再重新打开酒果更新。');
-  if(!info.entry||!installSupported()||!newer(info.version))return updatePanel('当前无法安全写入，请手动更新。');
+  if(!(useHostUpdate()?info.native:info.entry)||!installSupported()||!newer(info.version))return updatePanel('当前无法安全写入，请手动更新。');
   installing=true;
   sheet('正在验证更新',[],'关闭此页可停止尚未开始的写入。');$('sheet').dataset.view='install';
-  const job=updateRequest=new AbortController(),timer=setTimeout(()=>job.abort(),20000);
+  const job=updateRequest=new AbortController(),timer=setTimeout(()=>job.abort(),useHostUpdate()?90000:20000);
   let status='已写入，重新加载酒馆后生效。';
   try{
-    await client.navigator.locks.request('jiuguo:install',{ifAvailable:true},async lock=>{
+    const run=async lock=>{
       requireUpdate(lock);
+      if(useHostUpdate())return pullJiuguo(job.signal);
       const previous=await new Promise((resolve,reject)=>{
         const r=db.transaction('reader').objectStore('reader').get(updateKey);
         r.onsuccess=()=>resolve(r.result);r.onerror=reject;
@@ -3486,9 +3521,11 @@ async function installVerified(info){
         requireUpdate(data.version===info.version&&data.display_name==='酒果'&&data.js==='index.js');
         await installExtension(hosted.verifiedExtension,source,manifest,info.version);
       }
-    });
+    };
+    if(client.navigator.locks?.request)await client.navigator.locks.request('jiuguo:install',{ifAvailable:true},run);
+    else if(useHostUpdate())await run(true);
   }catch(e){
-    status=e.message==='请手动恢复备份'?'更新核对失败，请手动恢复备份。':e.message==='已回退'?'更新核对失败，已回退。':e.message==='无法唯一定位当前酒果脚本'?e.message+'，请手动更新。':
+    status=useHostUpdate()?'未能确认更新。请在酒馆扩展管理中检查酒果的安装来源、main 分支及更新状态。':e.message==='请手动恢复备份'?'更新核对失败，请手动恢复备份。':e.message==='已回退'?'更新核对失败，已回退。':e.message==='无法唯一定位当前酒果脚本'?e.message+'，请手动更新。':
       '未能确认更新，请核对文件、权限及备份，或手动更新。';
   }finally{
     clearTimeout(timer);updateRequest=null;installing=false;if(!disposed)cloudDot();
@@ -3559,15 +3596,15 @@ function updatePanel(status=''){
     if(channel==='helper'&&installation?.content)actions.push(['导出更新前的脚本正文',exportPrevious]);
     if(latestRelease){
       const {version,notes,entry}=latestRelease;
-      const ready=entry&&installSupported()&&!awaitingReload()&&!updateRequest;
+      const ready=(useHostUpdate()?latestRelease.native:entry)&&installSupported()&&!awaitingReload()&&!updateRequest;
       if(!awaitingReload()){
         actions.push(['一键更新',ready?()=>{
           const approved=latestRelease;
           sheet('确认更新酒果？',[
             ['确认安装',()=>installVerified(approved)],['取消',()=>updatePanel()]
-          ],'将备份当前版本，再写入 '+(channel==='helper'?'助手脚本正文':'扩展')+' v'+approved.version+'。不会自动刷新。');
+          ],useHostUpdate()?'由酒馆更新到官方 main 分支最新版，不自动备份或刷新。':'将备份当前版本，再写入 '+(channel==='helper'?'助手脚本正文':'扩展')+' v'+approved.version+'。不会自动刷新。');
         }:null]);
-        if(!ready&&!updateRequest)status+=!entry?'\n缺少可验证的渠道签名，请手动更新。':'\n宿主不支持安全写入，请手动更新。';
+        if(!ready&&!updateRequest)status+=useHostUpdate()?'\n请重新检查或前往酒馆扩展管理更新。':!entry?'\n缺少可验证的渠道签名，请手动更新。':'\n宿主不支持安全写入，请手动更新。';
       }
       actions.push(['稍后提醒',()=>{updatePrefs.later=Date.now()+86400000;saveUpdates();mainMenu();}],
         ['忽略此版本',()=>{updatePrefs.ignore=version;saveUpdates();mainMenu();}]);
