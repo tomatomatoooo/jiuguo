@@ -1,6 +1,16 @@
-# 酒果 v0.5.0
+# 酒果 v0.5.1
 
 在 SillyTavern 和支持第三方扩展的 TauriTavern 里，刷一刷已经收藏的角色卡，看看会遇见谁。
+
+## v0.5.1 更新 · 稳定性与减负
+
+- 修复存储读取和备份恢复异常时的写入保护、备注草稿生命周期、同名替换角色的试吃隔离、重抽思考信息与转存身份核对。
+- 五套皮肤按需挂载样式，减少重复解析、搜卡与长文本组装开销，保留高清画材。
+- 试吃文本累计约 4 MiB 时提醒，可在「存储与清理」按段确认清理；不会自动删除，不影响已保存的酒馆聊天及输入草稿。
+- 只维护独立扩展发行。沿用酒馆当前连接或固定连接档案，不再支持旧独立 API 连接；旧目录不自动迁移。
+- 每日自动检查（可选）只提醒有更新，**不会自动安装**；手动确认后才调用宿主原生更新。更新后请手动刷新。
+- 银幕留声、诗集与夜读按需加载字体，断网时回退系统字体；海边来信沿用宿主字体。
+- 经过本机单元、隔离浏览器与模拟宿主回归，尚待真实 TT iOS / 日用 ST 验证。
 
 ## v0.5.0 更新
 
@@ -12,10 +22,10 @@
 
 ## 安装
 
-两个渠道任选一个，请勿同时启用。
+两个渠道请勿同时启用。v0.5.1 起仅维护酒馆原生扩展；助手历史版保留供旧用户参考。
 
 - **酒馆原生扩展** 推荐按下方仓库地址安装。也可[下载独立扩展 ZIP](https://raw.githubusercontent.com/tomatomatoooo/jiuguo/main/downloads/Jiuguo-extension.zip)，解压后将 jiuguo 文件夹放在第三方扩展目录。手动解压的版本不支持 Git 原生更新。
-- **酒馆助手** [下载助手脚本 JSON](https://raw.githubusercontent.com/tomatomatoooo/jiuguo/main/downloads/Jiuguo-helper.json)，在助手全局脚本中导入并启用。若浏览器直接显示正文，请保存链接为 JSON 文件。助手版目前需要手动更新，更新前请先备份并停用旧版。
+- **酒馆助手（历史版 v0.5.0，暂缓发行）** [下载历史助手脚本 JSON](https://raw.githubusercontent.com/tomatomatoooo/jiuguo/a7154cf19673cb0abc6a090bfa70ba9f453e2194/downloads/Jiuguo-helper.json)。此文件不是 v0.5.1，不再随当前独立扩展更新。
 
 在酒馆的扩展管理中选择「安装扩展」，粘贴下面的仓库地址，安装后刷新，再从魔法棒菜单打开「🍒 酒果」，或点击扩展设置中的双樱桃入口。收起后，两处都能回到原来的阅读位置。
 
@@ -69,4 +79,4 @@ Required Notice: pencil-case — hand-built drawing skills by 盏 & North. https
 
 Pencil Case: [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) · [作者许可与署名](https://github.com/Qizhan7/pencil-case/blob/9bb75d1bdcd2b3f62edc804d751ac53f43c6c85d/LICENSE)。
 
-海边来信所用猫啃硬笔楷书字体遵循 SIL Open Font License 1.1，字体许可及作者声明随脚本内嵌。
+旧版海边来信采用的猫啃硬笔楷书遵循 SIL Open Font License 1.1。v0.5.1 已停止内嵌旧本地字块；当前银幕留声按需加载 ZeoSeven 875，诗集与夜读按需加载 309，失败回退系统字体，海边来信沿用宿主字体。
