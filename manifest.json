@@ -2,7 +2,7 @@
   "display_name": "酒果",
   "loading_order": 99,
   "author": "Encounter",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "js": "index.js",
   "auto_update": false,
   "requires": [],
