@@ -1,6 +1,12 @@
-# 酒果 v0.5.1
+# 酒果 v0.5.2
 
 在 SillyTavern 和支持第三方扩展的 TauriTavern 里，刷一刷已经收藏的角色卡，看看会遇见谁。
+
+## v0.5.2 更新
+
+- 更新多套内置果皮的视觉细节。「海边来信」采用潮汐邮局版式，浏览时展示大图，展开全文后缩小图片，正文跟随酒馆字体。
+- 酒果内更新成功后，可直接点「刷新酒馆」让新版生效。提示会保留到操作或关闭，不会自动刷新。请先保存草稿。
+- 果皮框架调整期间暂时关闭导入和创作指南入口。已保存的果皮仍可使用、管理和导出。暂时无法重新导入，删除前请留意。
 
 ## v0.5.1 更新 · 稳定性与减负
 
@@ -25,7 +31,7 @@
 两个渠道请勿同时启用。v0.5.1 起仅维护酒馆原生扩展；助手历史版保留供旧用户参考。
 
 - **酒馆原生扩展** 推荐按下方仓库地址安装。也可[下载独立扩展 ZIP](https://raw.githubusercontent.com/tomatomatoooo/jiuguo/main/downloads/Jiuguo-extension.zip)，解压后将 jiuguo 文件夹放在第三方扩展目录。手动解压的版本不支持 Git 原生更新。
-- **酒馆助手（历史版 v0.5.0，暂缓发行）** [下载历史助手脚本 JSON](https://raw.githubusercontent.com/tomatomatoooo/jiuguo/a7154cf19673cb0abc6a090bfa70ba9f453e2194/downloads/Jiuguo-helper.json)。此文件不是 v0.5.1，不再随当前独立扩展更新。
+- **酒馆助手（历史版 v0.5.0，暂缓发行）** [下载历史助手脚本 JSON](https://raw.githubusercontent.com/tomatomatoooo/jiuguo/a7154cf19673cb0abc6a090bfa70ba9f453e2194/downloads/Jiuguo-helper.json)。此文件不再随当前独立扩展更新。
 
 在酒馆的扩展管理中选择「安装扩展」，粘贴下面的仓库地址，安装后刷新，再从魔法棒菜单打开「🍒 酒果」，或点击扩展设置中的双樱桃入口。收起后，两处都能回到原来的阅读位置。
 
