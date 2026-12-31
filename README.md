@@ -1,6 +1,12 @@
-# 酒果 v0.5.4
+# 酒果 v0.5.5
 
 在 SillyTavern 和支持第三方扩展的 TauriTavern 里，刷一刷已经收藏的角色卡，看看会遇见谁。
+
+## v0.5.5 更新
+
+- 修复部分远程酒馆能搜到开场却无法定位的问题。浏览器缺少原生摘要能力时，使用等价的本地计算，保留旧收藏和备注的定位规则。
+- 优化连续搜索。快速换词时减少重复读取，长篇开场仅保留命中摘录，降低手机内存压力。搜索期间可以继续接收试吃回复。
+- 改善同源子路径、登录过期和剪贴板受限时的兼容与提示。重复开场仍需手动核对。
 
 ## v0.5.4 更新
 
@@ -44,7 +50,7 @@
 
 两个渠道请勿同时启用。v0.5.1 起仅维护酒馆原生扩展；助手历史版保留供旧用户参考。
 
-- **酒馆原生扩展** 推荐按下方仓库地址安装。也可[下载历史独立扩展 ZIP（v0.5.3）](https://raw.githubusercontent.com/tomatomatoooo/jiuguo/main/downloads/Jiuguo-extension.zip)，解压后将 jiuguo 文件夹放在第三方扩展目录。手动解压的版本不支持 Git 原生更新；v0.5.4 请通过仓库地址安装或原生更新。
+- **酒馆原生扩展** 推荐按下方仓库地址安装。也可[下载历史独立扩展 ZIP（v0.5.3）](https://raw.githubusercontent.com/tomatomatoooo/jiuguo/main/downloads/Jiuguo-extension.zip)，解压后将 jiuguo 文件夹放在第三方扩展目录。手动解压的版本不支持 Git 原生更新；v0.5.5 请通过仓库地址安装或原生更新。
 - **酒馆助手（历史版 v0.5.0，暂缓发行）** [下载历史助手脚本 JSON](https://raw.githubusercontent.com/tomatomatoooo/jiuguo/a7154cf19673cb0abc6a090bfa70ba9f453e2194/downloads/Jiuguo-helper.json)。此文件不再随当前独立扩展更新。
 
 在酒馆的扩展管理中选择「安装扩展」，粘贴下面的仓库地址，安装后刷新，再从魔法棒菜单打开「🍒 酒果」，或点击扩展设置中的双樱桃入口。收起后，两处都能回到原来的阅读位置。

@@ -1,10 +1,30 @@
 // Shared host adapter. Installer is evaluated once in the extension or helper realm.
 (()=>{
-  const releaseConfig={"version":"0.5.4","repository":"tomatomatoooo/jiuguo","publicKey":""};
+  const releaseConfig={"version":"0.5.5","repository":"tomatomatoooo/jiuguo","publicKey":""};
   const owner=window;
   const host=owner.parent!==owner && owner.parent.SillyTavern ? owner.parent : owner;
   const doc=host.document;
   const context=()=>host.SillyTavern?.getContext?.();
+  // Never derive credentials' destination from the address bar or a card.
+  // Only accept an explicit same-origin directory declared in the host head.
+  const base=doc.head?.querySelector('base[href]');
+  let prefix='';
+  if(base){
+    try{
+      const url=new URL(base.getAttribute('href'),host.location.href);
+      if(url.origin===host.location.origin&&!url.username&&!url.password&&!url.search&&!url.hash&&
+        /^\/(?:[\w.~-]+\/)*$/.test(url.pathname)&&/^(?:\/(?!\/)|https?:\/\/)/i.test(base.getAttribute('href'))){
+        prefix=url.pathname.slice(0,-1);
+      }
+    }catch{}
+  }
+  function hostPath(path){
+    if(!/^\/(?![\/\\])/.test(path))throw Error('host-path');
+    if(!base&&doc.baseURI===host.location.href)return path;
+    const url=new URL(prefix+path,host.location.href);
+    if(url.origin!==host.location.origin||url.username||url.password)throw Error('host-origin');
+    return url.href;
+  }
   const say=message=>host.toastr?.warning?host.toastr.warning(message):host.alert(message);
   const id='encounter-reader-launch';
   let notice='';
@@ -391,11 +411,251 @@ function floatingReader(container,root,host,doc,config={enabled:true,size:50,rig
 const stable=value=>typeof value==='string'&&value.trim()||Number.isSafeInteger(value)?String(value):'';
 async function openingRef(opening){
   if(stable(opening.uid))return 'i:'+opening.uid;
-  if(!globalThis.crypto?.subtle)return '';
   const data=new TextEncoder().encode(opening.body.replace(/\r\n?/g,'\n'));
-  const hash=await crypto.subtle.digest('SHA-256',data);
+  let hash;
+  try{hash=await globalThis.crypto?.subtle?.digest('SHA-256',data);}catch{/* Restricted origin. */}
+  if(hash?.byteLength!==32)hash=localContentDigest(data);
   return 'h:'+Array.from(new Uint8Array(hash,0,16),n=>n.toString(16).padStart(2,'0')).join('');
 }
+
+// Keep cancellation responsive when digest is synchronous inside the fallback.
+async function indexOpenings(openings,signal){
+  let last=performance.now();
+  for(const o of openings){
+    signal?.throwIfAborted();
+    o.ref=await openingRef(o).catch(()=>'');
+    if(performance.now()-last>12){
+      await new Promise(resolve=>setTimeout(resolve,0));
+      last=performance.now();
+    }
+  }
+  signal?.throwIfAborted();
+}
+
+// Content references only. Do not use for update verification.
+// js-sha256 0.11.1 (emn178), byte input and ArrayBuffer output subset.
+/*
+Copyright (c) 2014-2025 Chen, Yi-Cyuan
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+*/
+const localContentDigest=(()=>{
+  var EXTRA = [-2147483648, 8388608, 32768, 128];
+  var SHIFT = [24, 16, 8, 0];
+  var K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ];
+  function Sha256(is224) {
+    this.blocks = new Array(17).fill(0);
+    if (is224) {
+      this.h0 = 0xc1059ed8;
+      this.h1 = 0x367cd507;
+      this.h2 = 0x3070dd17;
+      this.h3 = 0xf70e5939;
+      this.h4 = 0xffc00b31;
+      this.h5 = 0x68581511;
+      this.h6 = 0x64f98fa7;
+      this.h7 = 0xbefa4fa4;
+    } else { // 256
+      this.h0 = 0x6a09e667;
+      this.h1 = 0xbb67ae85;
+      this.h2 = 0x3c6ef372;
+      this.h3 = 0xa54ff53a;
+      this.h4 = 0x510e527f;
+      this.h5 = 0x9b05688c;
+      this.h6 = 0x1f83d9ab;
+      this.h7 = 0x5be0cd19;
+    }
+
+    this.block = this.start = this.bytes = this.hBytes = 0;
+    this.finalized = this.hashed = false;
+    this.first = true;
+    this.is224 = is224;
+  }
+  Sha256.prototype.update = function (message) {
+    if (this.finalized) {
+      return;
+    }
+    var index = 0, i, length = message.length, blocks = this.blocks;
+    while (index < length) {
+      if (this.hashed) {
+        this.hashed = false;
+        blocks[0] = this.block;
+        this.block = blocks[16] = blocks[1] = blocks[2] = blocks[3] =
+          blocks[4] = blocks[5] = blocks[6] = blocks[7] =
+          blocks[8] = blocks[9] = blocks[10] = blocks[11] =
+          blocks[12] = blocks[13] = blocks[14] = blocks[15] = 0;
+      }
+
+        for (i = this.start; index < length && i < 64; ++index) {
+          blocks[i >>> 2] |= message[index] << SHIFT[i++ & 3];
+        }
+
+      this.lastByteIndex = i;
+      this.bytes += i - this.start;
+      if (i >= 64) {
+        this.block = blocks[16];
+        this.start = i - 64;
+        this.hash();
+        this.hashed = true;
+      } else {
+        this.start = i;
+      }
+    }
+    if (this.bytes > 4294967295) {
+      this.hBytes += this.bytes / 4294967296 << 0;
+      this.bytes = this.bytes % 4294967296;
+    }
+    return this;
+  };
+
+  Sha256.prototype.finalize = function () {
+    if (this.finalized) {
+      return;
+    }
+    this.finalized = true;
+    var blocks = this.blocks, i = this.lastByteIndex;
+    blocks[16] = this.block;
+    blocks[i >>> 2] |= EXTRA[i & 3];
+    this.block = blocks[16];
+    if (i >= 56) {
+      if (!this.hashed) {
+        this.hash();
+      }
+      blocks[0] = this.block;
+      blocks[16] = blocks[1] = blocks[2] = blocks[3] =
+        blocks[4] = blocks[5] = blocks[6] = blocks[7] =
+        blocks[8] = blocks[9] = blocks[10] = blocks[11] =
+        blocks[12] = blocks[13] = blocks[14] = blocks[15] = 0;
+    }
+    blocks[14] = this.hBytes << 3 | this.bytes >>> 29;
+    blocks[15] = this.bytes << 3;
+    this.hash();
+  };
+
+  Sha256.prototype.hash = function () {
+    var a = this.h0, b = this.h1, c = this.h2, d = this.h3, e = this.h4, f = this.h5, g = this.h6,
+      h = this.h7, blocks = this.blocks, j, s0, s1, maj, t1, t2, ch, ab, da, cd, bc;
+
+    for (j = 16; j < 64; ++j) {
+      // rightrotate
+      t1 = blocks[j - 15];
+      s0 = ((t1 >>> 7) | (t1 << 25)) ^ ((t1 >>> 18) | (t1 << 14)) ^ (t1 >>> 3);
+      t1 = blocks[j - 2];
+      s1 = ((t1 >>> 17) | (t1 << 15)) ^ ((t1 >>> 19) | (t1 << 13)) ^ (t1 >>> 10);
+      blocks[j] = blocks[j - 16] + s0 + blocks[j - 7] + s1 << 0;
+    }
+
+    bc = b & c;
+    for (j = 0; j < 64; j += 4) {
+      if (this.first) {
+        if (this.is224) {
+          ab = 300032;
+          t1 = blocks[0] - 1413257819;
+          h = t1 - 150054599 << 0;
+          d = t1 + 24177077 << 0;
+        } else {
+          ab = 704751109;
+          t1 = blocks[0] - 210244248;
+          h = t1 - 1521486534 << 0;
+          d = t1 + 143694565 << 0;
+        }
+        this.first = false;
+      } else {
+        s0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        s1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        ab = a & b;
+        maj = ab ^ (a & c) ^ bc;
+        ch = (e & f) ^ (~e & g);
+        t1 = h + s1 + ch + K[j] + blocks[j];
+        t2 = s0 + maj;
+        h = d + t1 << 0;
+        d = t1 + t2 << 0;
+      }
+      s0 = ((d >>> 2) | (d << 30)) ^ ((d >>> 13) | (d << 19)) ^ ((d >>> 22) | (d << 10));
+      s1 = ((h >>> 6) | (h << 26)) ^ ((h >>> 11) | (h << 21)) ^ ((h >>> 25) | (h << 7));
+      da = d & a;
+      maj = da ^ (d & b) ^ ab;
+      ch = (h & e) ^ (~h & f);
+      t1 = g + s1 + ch + K[j + 1] + blocks[j + 1];
+      t2 = s0 + maj;
+      g = c + t1 << 0;
+      c = t1 + t2 << 0;
+      s0 = ((c >>> 2) | (c << 30)) ^ ((c >>> 13) | (c << 19)) ^ ((c >>> 22) | (c << 10));
+      s1 = ((g >>> 6) | (g << 26)) ^ ((g >>> 11) | (g << 21)) ^ ((g >>> 25) | (g << 7));
+      cd = c & d;
+      maj = cd ^ (c & a) ^ da;
+      ch = (g & h) ^ (~g & e);
+      t1 = f + s1 + ch + K[j + 2] + blocks[j + 2];
+      t2 = s0 + maj;
+      f = b + t1 << 0;
+      b = t1 + t2 << 0;
+      s0 = ((b >>> 2) | (b << 30)) ^ ((b >>> 13) | (b << 19)) ^ ((b >>> 22) | (b << 10));
+      s1 = ((f >>> 6) | (f << 26)) ^ ((f >>> 11) | (f << 21)) ^ ((f >>> 25) | (f << 7));
+      bc = b & c;
+      maj = bc ^ (b & d) ^ cd;
+      ch = (f & g) ^ (~f & h);
+      t1 = e + s1 + ch + K[j + 3] + blocks[j + 3];
+      t2 = s0 + maj;
+      e = a + t1 << 0;
+      a = t1 + t2 << 0;
+      this.chromeBugWorkAround = true;
+    }
+
+    this.h0 = this.h0 + a << 0;
+    this.h1 = this.h1 + b << 0;
+    this.h2 = this.h2 + c << 0;
+    this.h3 = this.h3 + d << 0;
+    this.h4 = this.h4 + e << 0;
+    this.h5 = this.h5 + f << 0;
+    this.h6 = this.h6 + g << 0;
+    this.h7 = this.h7 + h << 0;
+  };
+  Sha256.prototype.arrayBuffer = function () {
+    this.finalize();
+
+    var buffer = new ArrayBuffer(this.is224 ? 28 : 32);
+    var dataView = new DataView(buffer);
+    dataView.setUint32(0, this.h0);
+    dataView.setUint32(4, this.h1);
+    dataView.setUint32(8, this.h2);
+    dataView.setUint32(12, this.h3);
+    dataView.setUint32(16, this.h4);
+    dataView.setUint32(20, this.h5);
+    dataView.setUint32(24, this.h6);
+    if (!this.is224) {
+      dataView.setUint32(28, this.h7);
+    }
+    return buffer;
+  };
+  return bytes=>new Sha256(false).update(bytes).arrayBuffer();
+})();
 
 
 
@@ -528,34 +788,84 @@ function editNote(records,target,record,text,id,modified){
 }
 
 // Shared read-only metadata path. Never request an original image for notes or search.
-const readerScope=()=> 'encounter:host:'+String(context()?.userHandle??context()?.currentUser?.handle??'local');
+// Some ST versions expose the handle only through their account endpoint.
+let verifiedAccount='',accountCheck;
+function explicitHandle(){
+  const ctx=context();
+  const value=ctx?.userHandle||ctx?.currentUser?.handle||ctx?.getCurrentUserHandle?.();
+  return typeof value==='string'&&value.trim()?value:'';
+}
+function accountsActive(){
+  const button=doc.getElementById('logout_button');
+  return context()?.accountsEnabled??(!!button&&!button.hidden&&button.style.display!=='none');
+}
+function accountHandle(){
+  return explicitHandle()||(accountsActive()?verifiedAccount:'local');
+}
+function readerScope(){
+  const handle=accountHandle();
+  return handle?'encounter:host:'+handle:'';
+}
+async function resolveAccount(){
+  if(explicitHandle()||!accountsActive())return;
+  if(accountCheck)return accountCheck;
+  accountCheck=(async()=>{
+    const controller=new AbortController(),timer=host.setTimeout(()=>controller.abort(),4000);
+    try{
+      const headers=context()?.getRequestHeaders?.();
+      if(!headers)throw Error();
+      const r=await host.fetch(hostPath('/api/users/me'),{headers,signal:controller.signal,redirect:'error',cache:'no-store'});
+      const handle=r.ok&&(await r.json())?.handle;
+      verifiedAccount=typeof handle==='string'&&handle.trim()?handle:'';
+    }catch{verifiedAccount='';}finally{host.clearTimeout(timer);}
+  })();
+  try{await accountCheck;}finally{accountCheck=null;}
+}
 function openReaderDB(){
   return new Promise((resolve,reject)=>{
-    const r=host.indexedDB.open(readerScope(),1);
+    const scope=readerScope();
+    if(!scope)throw Error('account');
+    const r=host.indexedDB.open(scope,1);
     r.onupgradeneeded=()=>r.result.createObjectStore('reader');
-    r.onerror=()=>reject(r.error);r.onsuccess=()=>resolve(r.result);
+    r.onerror=()=>reject(r.error);r.onsuccess=()=>{if(scope!==readerScope()){r.result.close();reject(Error('account'));}else resolve(r.result);};
   });
 }
-async function readMetadata(file,signal,rawEntry){
+function readerError(error){
+  switch(error?.message){
+    case 'access':return '酒馆拒绝读取，请检查登录状态和权限。';
+    case 'login-page':return '酒馆返回了网页，请检查登录状态和反代路径。';
+    case 'removed':return '角色卡已移除，请刷新卡库。';
+    case 'changed':case 'mismatch':return '角色卡已变化，请重新搜索。';
+    default:return '未能读取角色卡，请检查连接后重试。';
+  }
+}
+async function readMetadata(file,signal,rawEntry,includeTrial=true){
   signal?.throwIfAborted();
   const ctx=context();
   let raw=rawEntry??ctx.characters.find(c=>c?.avatar===file.name);
   if(!raw)throw Error('removed');
-  if(raw.shallow||!raw.data||!('first_mes' in raw.data)){
-    const r=await host.fetch('/api/characters/get',{method:'POST',headers:ctx.getRequestHeaders(),signal,redirect:'error',
+  if(raw.shallow||(raw.data?.first_mes==null&&raw.first_mes==null)){
+    if(typeof ctx.getRequestHeaders!=='function')throw Error('metadata-unsupported');
+    const r=await host.fetch(hostPath('/api/characters/get'),{method:'POST',headers:ctx.getRequestHeaders(),signal,redirect:'error',
       body:JSON.stringify({avatar_url:file.name})});
+    if(signal?.aborted){r.body?.cancel?.().catch(()=>{});signal.throwIfAborted();}
+    if(r.status===401||r.status===403)throw Error('access');
+    if(r.status===404||r.status===405)throw Error('metadata-unsupported');
     if(!r.ok)throw Error('unavailable');
+    if(r.headers?.get('content-type')?.includes('text/html'))throw Error('login-page');
     raw=await r.json();
+    if(!raw||raw.error||raw.data?.first_mes==null&&raw.first_mes==null)throw Error('unavailable');
     if(raw.avatar&&raw.avatar!==file.name)throw Error('mismatch');
   }
   signal?.throwIfAborted();
-  const card=normalizeCard(raw);
+  const card=normalizeCard(raw,includeTrial);
   if(stable(file.uid)&&stable(card.uid)!==stable(file.uid))throw Error('changed');
   const cardKey=stable(card.uid)?'i:'+card.uid:'f:'+file.name;
   return {file,card,cardKey,data:raw.data??raw};
 }
-async function identifyMetadata({file,card,cardKey},signal,files){
-  for(const o of card.openings){signal?.throwIfAborted();o.ref=await openingRef(o).catch(()=>'');}
+async function identifyMetadata({file,card,cardKey,data},signal,files){
+  await indexOpenings(card.openings,signal);
+  if(!card.trial&&!stable(card.uid))card.trial={profile:[data.description,data.personality,data.scenario].filter(s=>typeof s==='string').join("\n")};
   const identity=await noteIdentity({cardKey,filename:file.name},card,files);
   signal?.throwIfAborted();
   return identity;
@@ -679,7 +989,7 @@ function importJournal(){
     if(!mount)create();
     const label=doc.createElement('label'),img=doc.createElement('img'),span=doc.createElement('span'),input=doc.createElement('textarea');
     img.alt='';img.loading='lazy';img.onerror=()=>{const fallback=doc.createElement('i');fallback.textContent=Array.from(file.title)[0];img.replaceWith(fallback);};
-    img.src='/thumbnail?type=avatar&file='+encodeURIComponent(file.name);
+    img.src=hostPath('/thumbnail?type=avatar&file='+encodeURIComponent(file.name));
     span.textContent=file.title+' · '+file.name;input.rows=2;input.placeholder='人物特点、想玩的梗，或是当初吸引你的地方……';
     const row={file,input,label};
     input.oninput=()=>{row.dirty=true;count();};input.onfocus=layout;input.name='importNote';input.autocomplete='off';input.spellcheck=false;
@@ -766,8 +1076,8 @@ function importJournal(){
         if(installed!==observe||token!==epoch)return result;
         try{
           if(typeof input==='string'&&!input.includes('/api/characters/import'))return result;
-          const url=new URL(input?.url??input,host.location.href);
-          if(String(init?.method??input?.method).toUpperCase()!=='POST'||url.origin!==host.location.origin||url.pathname!=='/api/characters/import'||scope!==readerScope())return result;
+          const url=new URL(input?.url??input,doc.baseURI);
+          if(String(init?.method??input?.method).toUpperCase()!=='POST'||url.origin!==host.location.origin||url.pathname!==prefix+'/api/characters/import'||scope!==readerScope())return result;
           result.then(async response=>{
             if(!response.ok||epoch!==token)return;
             const data=await response.clone().json();
@@ -798,7 +1108,7 @@ function importJournal(){
     try{
       db=await openReaderDB();
       const r=db.transaction('reader').objectStore('reader').get('v1');
-      r.onsuccess=()=>{if(epoch===token&&r.result?.prefs?.importNotes===true)set(true);};
+      r.onsuccess=()=>{if(epoch===token&&db.name===readerScope()&&r.result?.prefs?.importNotes===true)set(true);};
     }catch{}finally{db?.close();}
   }
   return {set,start,stop,busy:()=>writing||!!rows.size||!!queued.size};
@@ -826,14 +1136,19 @@ function importJournal(){
     if(backup)backup.firstChild.shadowRoot.querySelector('img').src=readerArt.cherry;
     applyFruitOpacity();
   }
-  const floatConfig={icon:'original',enabled:true,size:50,opacity:100,right:true,ratio:.63};
-  const floatKey=()=> 'jiuguo:float:'+String(context()?.userHandle??context()?.currentUser?.handle??'local');
+  const floatDefaults={icon:'original',enabled:true,size:50,opacity:100,right:true,ratio:.63};
+  const floatConfig={...floatDefaults};
+  let loadedScope;
+  const floatKey=()=> 'jiuguo:float:'+accountHandle();
   function saveFloat(){
+    if(!accountHandle()||readerScope()!==loadedScope)return false;
     try{const {enabled,size,opacity,right,ratio,floatRules,icon}=floatConfig;host.localStorage.setItem(floatKey(),JSON.stringify({enabled,size,opacity,right,ratio,floatRules,icon}));return true;}
     catch{return false;}
   }
   const idleFruit=floatingReader(null,null,host,doc,floatConfig,saveFloat,launch);
   function initFruit(){
+    loadedScope=readerScope();
+    Object.assign(floatConfig,floatDefaults,{floatRules:'',paint:''});
     try{
       const p=JSON.parse(host.localStorage.getItem(floatKey()));
       selectFruit(p?.icon);
@@ -858,6 +1173,10 @@ function importJournal(){
     }
   }
   function boot(){
+    if(layer&&reader?.scope!==readerScope())close();
+    if(loadedScope!==readerScope()){
+      journal.stop();idleFruit.cleanup();initFruit();journal.start();
+    }
     if(layer){reader?.floating.restore();return;}
     const files=cardList();
     if(!files.length)say('酒果 · 尚未读到 PNG 角色，仍可查看手记和设置。');
@@ -879,39 +1198,50 @@ function importJournal(){
     container.addEventListener('cancel',e=>{e.preventDefault();if(reader?.requestClose)reader.requestClose();else close();});
     container.addEventListener('close',()=>{if(layer===container&&!container.open&&!floating.suspended)close();});
     root.addEventListener('keydown',e=>e.stopPropagation());
+    const checkScope=e=>{
+      if(reader?.scope===readerScope())return;
+      e.preventDefault();e.stopImmediatePropagation();close();say('酒果 · 酒馆账号已变化，请重新打开。');
+    };
+    for(const type of ['click','submit','keydown'])root.addEventListener(type,checkScope,true);
     const encounterHost={
-      context,host,root,floating,journal,inspectFile,updateNotice,minimize:floating.minimize,body:root.querySelector('.encounterRoot'),close,
-      themeStyle,files,list:cardList,thumbnail:name=>safeName(name)?new URL('/thumbnail?type=avatar&file='+encodeURIComponent(name),host.location.href).href:'',
-      async read({name},signal){
-        const current=context();
-        const entry=current.characters.find(c=>c?.avatar===name);
-        if(!entry)throw Error('Card removed');
-        let file=null;
+      context,host,root,floating,journal,inspectFile,updateNotice,scope:readerScope(),readError:readerError,minimize:floating.minimize,body:root.querySelector('.encounterRoot'),close,
+      themeStyle,files,list:cardList,thumbnail:name=>safeName(name)?new URL(hostPath('/thumbnail?type=avatar&file='+encodeURIComponent(name)),host.location.href).href:'',
+      async verify(card,file,target){
+        const files=cardList(),current=files.find(f=>f.name===file.name);
+        if(!current||stable(current.uid)&&stable(current.uid)!==stable(card.uid))return false;
+        const identity=await noteIdentity({cardKey:target.cardKey,filename:file.name},card,files);
+        const fresh=noteTarget(identity,target.ref);
+        return fresh&&fresh.filename===target.filename&&
+          (target.cardKey.startsWith('i:')||target.profile&&target.profile===fresh.profile||target.story&&target.story===fresh.story);
+      },
+      async read(file,signal){
+        const {name}=file;
+        const picture=host.fetch(hostPath('/characters/'+encodeURIComponent(name)),{signal,redirect:'error'})
+          .then(async r=>{
+            if(!r.ok)return null;
+            const blob=await r.blob(),head=await blob.slice(0,24).arrayBuffer();
+            if(head.byteLength!==24)return null;
+            const h=new DataView(head);
+            return h.getUint32(0)===0x89504e47&&h.getUint32(4)===0x0d0a1a0a&&
+              h.getUint32(16)*h.getUint32(20)<=16000000?blob:null;
+          }).catch(()=>null);
         try{
-          const response=await host.fetch('/characters/'+encodeURIComponent(name),{signal,redirect:'error'});
-          if(response.ok){
-            const blob=await response.blob();
-            const rawHead=await blob.slice(0,24).arrayBuffer();
-            if(rawHead.byteLength===24){
-              const h=new DataView(rawHead);
-              if(h.getUint32(0)===0x89504e47 && h.getUint32(4)===0x0d0a1a0a &&
-                h.getUint32(16)*h.getUint32(20)<=16000000)file=blob;
-            }
-            if(entry.shallow || !entry.data || !('first_mes' in entry.data)){
-              try{return {...await readCard(blob,signal,true),file};}catch{signal.throwIfAborted();}
-            }
-          }
-        }catch{signal.throwIfAborted();}
-        signal.throwIfAborted();
-        if(entry.shallow||(!entry.data||!('first_mes' in entry.data))&&entry.first_mes==null){
-          const response=await host.fetch('/api/characters/get',{method:'POST',signal,redirect:'error',
-            headers:current.getRequestHeaders(),body:JSON.stringify({avatar_url:name})});
-          if(!response.ok)throw Error('No metadata');
-          const data=await response.json();
-          if(data.avatar && data.avatar!==name)throw Error('Card mismatch');
-          return {...normalizeCard(data),file};
+          const {card}=await readMetadata(file,signal);
+          const latest=context()?.characters?.find(c=>c?.avatar===name);
+          if(!latest)throw Error('removed');
+          const uid=stable(latest.data?.uuid??latest.data?.id??latest.data?.extensions?.uuid);
+          if(uid&&uid!==stable(card.uid))throw Error('changed');
+          return {...card,picture};
+        }catch(error){
+          signal.throwIfAborted();
+          if(error.message!=='metadata-unsupported')throw error;
+          // Older hosts without the metadata route can still serve an embedded card.
+          const blob=await picture;
+          if(!blob)throw error;
+          const card=await readCard(blob,signal,true);
+          if(stable(file.uid)&&stable(card.uid)!==stable(file.uid))throw Error('changed');
+          return {...card,file:blob};
         }
-        return {...normalizeCard(entry),file};
       },
       async book(name){
         if(!safeName(name))return;
@@ -932,12 +1262,20 @@ function importJournal(){
       close();say('酒果 · 界面初始化失败，请检查当前客户端是否支持弹窗。');
     }
   }
-  function launch(){
-    try{boot();}catch{close();say('酒果 · 当前宿主无法提供只读卡库。');}
+  async function launch(){
+    try{
+      if(!explicitHandle()&&accountsActive())await resolveAccount();
+      if(button?.isConnected||backup?.isConnected)boot();
+    }catch{close();say('酒果 · 当前宿主无法提供只读卡库。');}
   }
   function install(){
     if((!button&&doc.getElementById(id))||(!backup&&doc.getElementById(id+'-settings')))return;
-    if(!button&&!backup){journal.start();initFruit();}
+    if(!button&&!backup){
+      if(!explicitHandle()&&accountsActive())resolveAccount().then(()=>{
+        if(button?.isConnected||backup?.isConnected){journal.start();initFruit();}
+      });
+      else{journal.start();initFruit();}
+    }
     const menu=doc.querySelector('#extensionsMenu');
     if(menu&&!button){
       button=doc.createElement('div');button.id=id;
@@ -1554,10 +1892,10 @@ function libraryFeed(files,publish,random=Math.random,host=null){
     const key=keyFor(item.id,opening);
     if(opening)lastSeen.set(item.id,key);
     const {value,limited}=preview(opening?.body,card.name);
-    publish({raw:opening?.body,rules:card.rules,profile:card.trial?.profile,ref:opening?.ref,cardKey:identity(card,deck[item.id]),filename:deck[item.id].name,file:host?card.file:(card.image?deck[item.id]:null), name:card.name || '未命名角色',
+    publish({readError:card.readError,picture:card.picture,raw:opening?.body,rules:card.rules,profile:card.trial?.profile,ref:opening?.ref,cardKey:identity(card,deck[item.id]),filename:deck[item.id].name,file:host?card.file:(card.image?deck[item.id]:null), name:card.name || '未命名角色',
       id:item.id,number:Math.max(1,activeIds.indexOf(item.id)+1),total:activeIds.length,canBack:hasBack(),
       count:card.openings.length,index:item.index,slot:opening?.slot,key,
-      body:value || (opening?'此开场依赖特殊格式，暂时无法预览。':'没有可读取的开场白。'),
+      body:card.readError||value || (opening?'此开场依赖特殊格式，暂时无法预览。':'没有可读取的开场白。'),
       limited,draft:notes.get(key)??''});
   }
   async function move(delta,side=0,target=null){
@@ -1601,15 +1939,21 @@ function libraryFeed(files,publish,random=Math.random,host=null){
       if(controller.signal.aborted) return;
       if(value.openings.length){
         // Hash unmodified text before preview and rendering.
-        for(const o of value.openings){
-          o.ref=await openingRef(o).catch(()=>'');
-          if(controller.signal.aborted)return;
-        }
+        await indexOpenings(value.openings,controller.signal);
+        if(controller.signal.aborted)return;
+      }
+      if(item.verify&&host?.verify){
+        const verified=await host.verify(value,deck[item.id],item.verify);
+        if(controller.signal.aborted)return;
+        if(!verified)throw Error('changed');
+        item.verify=null;
       }
       card=value;
-    }catch{
-      if(controller.signal.aborted) return;
-      card={name:'无法读取这张卡',openings:[],image:false};
+    }catch(error){
+      if(controller.signal.aborted)return;
+      const name=host?.readError?.(error)||'无法读取这张卡';
+      card={name,openings:[],image:false,readError:name};
+      display();return false;
     }
     if(item.check){
       const check=item.check;delete item.check;
@@ -1622,7 +1966,7 @@ function libraryFeed(files,publish,random=Math.random,host=null){
       const hits=card.openings.filter(o=>o.ref===item.ref);
       if(hits.length!==1||identity(card,deck[item.id])!==item.cardKey){
         item.invalid=true;
-        card={name:'收藏已失效',openings:[],image:false};
+        card={name:item.verify!==undefined?'开场已变化':'收藏已失效',openings:[],image:false};
       }else item.index=card.openings.indexOf(hits[0]);
     }
     const size=card.openings.length;
@@ -1638,7 +1982,7 @@ function libraryFeed(files,publish,random=Math.random,host=null){
     }
     display();return !item.invalid;
   }
-  return {move,catalog,exact(id,target,preferred){return move(1,0,{id,ref:target.ref,cardKey:target.cardKey,check:target.cardKey,search:!target.ref,preferred});},select(id,preferred=[]){return move(1,0,{id,search:true,preferred});},locate(entry){
+  return {move,catalog,exact(id,target,preferred){return move(1,0,{id,verify:target,ref:target.ref,cardKey:target.cardKey,check:target.cardKey,search:!target.ref,preferred});},select(id,preferred=[]){return move(1,0,{id,search:true,preferred});},locate(entry){
     refresh();
     const matches=activeIds.filter(id=>{const f=deck[id];return entry.cardKey.startsWith('i:')&&stable(f.uid)?
       'i:'+f.uid===entry.cardKey:f.name===entry.filename;});
@@ -1707,6 +2051,12 @@ function showLocal(item){
       $('art').src=imageUrl;
     }
   }
+  if(hosted&&item.picture)item.picture.then(file=>{
+    if(!file||disposed||localItem!==item||file===activeFile)return;
+    releaseImage();activeFile=file;item.file=file;
+    imageUrl=URL.createObjectURL(file);
+    $('art').src=imageUrl;$('portrait').src=imageUrl;
+  });
   $('title').textContent=item.loading?'读取中…':item.name;
   $('counter').textContent=item.loading?'':item.total?item.number+' / '+item.total:'';
   $('person').textContent=item.loading?'':'角色';
@@ -1966,6 +2316,7 @@ const bookmarkKey=(cardKey,ref)=>JSON.stringify([cardKey,ref]);
 async function restoreLocal(){
   try{
     const scope=hosted?readerScope():'encounter:offline';
+    if(!scope||hosted&&hosted.scope!==scope)throw Error('account');
     db=await new Promise((resolve,reject)=>{
       const request=client.indexedDB.open(scope,1);
       request.onupgradeneeded=()=>request.result.createObjectStore('reader');
@@ -1974,6 +2325,7 @@ async function restoreLocal(){
       request.onblocked=()=>{request.onsuccess=()=>request.result.close();reject(Error('blocked'));};
     });
     if(disposed){db.close();return;}
+    if(hosted&&scope!==readerScope())throw Error('account');
     db.onversionchange=()=>{db.close();db=null;warnStorage();};
     const state=await new Promise((resolve,reject)=>{
       const read=db.transaction('reader').objectStore('reader').get('v1');
@@ -1992,6 +2344,7 @@ async function restoreLocal(){
       if(typeof cardKey!=='string'||!Array.isArray(lines))throw Error('storage');
       for(const [ref,line] of lines)marks.set(bookmarkKey(cardKey,ref),{cardKey,filename,title,ref,line});
     }
+    if(hosted&&scope!==readerScope())throw Error('account');
     Object.assign(prefs,restored);
     for(const [key,mark] of marks)saves.set(key,mark);
   }catch{
@@ -2057,7 +2410,7 @@ function avatar(node,p){
   icon.textContent=Array.from(p.name||'你')[0];
   if(p.image&&/^(?:data:image\/(?:jpeg|png|webp);base64,|\/User%20Avatars\/[^/]+$)/i.test(p.image)){
     const img=client.document.createElement('img');img.alt='';img.loading='lazy';img.onerror=()=>img.remove();
-    img.src=p.image;icon.append(img);
+    img.src=hosted&&p.image.startsWith('/')?hostPath(p.image):p.image;icon.append(img);
   }
   node.append(icon);
 }
@@ -2181,7 +2534,7 @@ function importPeople(){
   showPeople(people);
 }
 async function imageCopy(src){
-  const img=client.document.createElement('img');img.src=src;await img.decode();
+  const img=client.document.createElement('img');img.src=hosted&&src.startsWith('/')?hostPath(src):src;await img.decode();
   const canvas=document.createElement('canvas');canvas.width=canvas.height=96;
   const size=Math.min(img.naturalWidth,img.naturalHeight);
   canvas.getContext('2d').drawImage(img,(img.naturalWidth-size)/2,(img.naturalHeight-size)/2,size,size,0,0,96,96);
@@ -2879,7 +3232,8 @@ async function dispatchTurn(client,ctx,route,request,signal,meta=null,progress={
   }
   if(!ctx.getRequestHeaders)throw Error('chat');
   start();
-  const response=await client.fetch('/api/backends/chat-completions/generate',{
+  const path='/api/backends/chat-completions/generate';
+  const response=await client.fetch(typeof hostPath==='function'?hostPath(path):path,{
     method:'POST',headers:ctx.getRequestHeaders(),body:JSON.stringify(payload),
     signal,redirect:'error',cache:'no-store'
   });
@@ -2953,7 +3307,7 @@ async function newArchive(item,p,history,key){
     check();
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
     try{
-      const res=await client.fetch('/api/chats/'+path,{method:'POST',headers:ctx.getRequestHeaders(),
+      const res=await client.fetch(hostPath('/api/chats/'+path),{method:'POST',headers:ctx.getRequestHeaders(),
         body:JSON.stringify({...base,...body}),cache:'no-store',redirect:'error',signal:controller.signal});
       if(!res.ok)throw Error('HTTP '+res.status);
       if(path==='save')return;
@@ -3052,15 +3406,16 @@ function transfer(mode){
     }finally{saving=false;confirm.disabled=false;$('dismiss').disabled=false;}
   };
 }
+function manualCopy(label,text){
+  sheet('手动复制',[],'按 Ctrl+C 或 ⌘C 复制，也可以长按选择。');
+  const field=document.createElement('textarea');field.readOnly=true;field.value=text;
+  field.setAttribute('aria-label',label);$('items').append(field);field.focus();field.select();
+}
 async function copyReply(){
   const body=liveHistory().at(-1)?.content;
   if(!body)return;
   try{await client.navigator.clipboard.writeText(body);sheet('已复制回复',[],'已复制完整原文。');}
-  catch{
-    sheet('手动复制',[],'请长按选中的原文复制。');
-    const field=document.createElement('textarea');field.readOnly=true;field.value=body;field.setAttribute('aria-label','完整回复正文');
-    $('items').append(field);field.select();
-  }
+  catch{manualCopy('完整回复正文',body);}
 }
 function transferOptions(){
   const ctx=getContext(),history=liveHistory();
@@ -3375,7 +3730,7 @@ async function showNoteProfile(feedback=''){
   }
   status.textContent=noteReadFailed?'备注读取失败，请重新打开酒果。':
     [feedback||'备注与标签仅本机可见，不发给模型',missing?missing+' 条待重新关联，内容已保留。':'',
-      item.count&&!item.ref?'无法识别开场，请通过 HTTPS 或本机地址打开。':''].filter(Boolean).join('\n');
+      item.count&&!item.ref?'缺少开场标识，请重新读取角色卡。':''].filter(Boolean).join('\n');
   if(origin?.reopen===showNoteProfile)$('sheet').scrollTop=origin.top;
 }
 function editPrivateNote(item,identity,target,record,mode='profile',back=null){
@@ -3565,10 +3920,13 @@ function preferredTrials(id){
 }
 async function jumpResult(target){
   const row=library.catalog('').find(r=>r.filename===target.filename);
-  if(!row)return false;
+  if(!row){sheet('卡库已变化',[],'角色卡已移除，请刷新后再试。');return false;}
   $('sheet').close();
   const ok=await library.exact(row.id,target,preferredTrials(row.id));
-  if(ok===false&&!disposed)sheet('内容已变化',[],'无法核对这张卡或开场，请刷新后再试。');
+  if(ok===false&&!disposed){
+    if(localItem?.readError)sheet('无法打开角色卡',[],localItem.readError);
+    else sheet('内容已变化',[],'无法核对这张卡或开场，请刷新后再试。');
+  }
   return ok;
 }
 async function bindNote(n){
@@ -3631,7 +3989,7 @@ function diary(message=''){
           const fresh=await locateNote(n,signal);
           if(signal.aborted)return;
           if(fresh){await jumpResult(fresh.target);return;}
-        }catch{}
+        }catch(error){if(!signal.aborted)diary(readerError(error));return;}
         if(!signal.aborted)diary('卡或开场已变化，请重新核对。');
       });
       open.disabled=true;
@@ -3650,7 +4008,7 @@ function diary(message=''){
       edit.append(menuIcon('write'));edit.className='diaryEdit';edit.setAttribute('aria-label','编辑 / 删除');
       head.append(edit);actions.append(open,bind);row.append(actions);list.append(row);
       tasks.push(async()=>{
-        try{info=await locateNote(n,signal,files,checked);}catch{}
+        try{info=await locateNote(n,signal,files,checked);}catch(error){if(!signal.aborted)label.textContent=n.filename+' · '+readerError(error);return;}
         if(signal.aborted)return;
         const kind=n.ref===null?'角色备注':info?'开场 '+(info.index+1):'开场备注';
         label.textContent=(info?.name||n.filename)+' · '+kind+(info?'':' · 待重新关联');
@@ -3951,7 +4309,7 @@ function useHostUpdate(){
 async function pullJiuguo(signal){
   const ctx=getContext();
   async function read(path,body){
-    const r=await client.fetch(path,{signal,redirect:'error',cache:'no-store',
+    const r=await client.fetch(hostPath(path),{signal,redirect:'error',cache:'no-store',
       ...(body?{method:'POST',headers:ctx.getRequestHeaders(),body:JSON.stringify(body)}:{})});
     requireUpdate(r.ok);
     return r.json();
@@ -4184,7 +4542,7 @@ function flavorIndex(records,files){
     return orphans.length&&key.startsWith('f:')?own.concat(orphans):own;
   };
 }
-function flavorMatches(snapshot,ranges,terms,notes,tags){
+function flavorMatches(snapshot,ranges,terms,notes,tags,limit=Infinity){
   const {file,identity,card,data:d}=snapshot,ext=d.extensions??{};
   const common=[],matches=[],required=terms.filter(t=>!t.exclude),excluded=terms.filter(t=>t.exclude);
   if(!required.length)return [];
@@ -4227,6 +4585,8 @@ function flavorMatches(snapshot,ranges,terms,notes,tags){
     if(index!==null&&!hits)return;
     const target=identity?noteTarget(identity,index===null?null:identity.refs[index]):null;
     matches.push({name:card.name||file.title,filename:file.name,index,target,parts,score:score+hits*4});
+    // Stable sort preserves opening order across ties and page boundaries.
+    if(matches.length>=2*limit)matches.sort((a,b)=>b.score-a.score).length=limit;
   }
   score(null,[],omit);
   for(const [i,o] of card.openings.entries()){
@@ -4273,6 +4633,18 @@ function editFlavorTags(item,target,record){
   });
   $('items').append(input,status,save,tool('取消',()=>{noteDrafts.delete(key);showNoteProfile();}));
 }
+// Some native bridges ignore abort. Only the latest search may start the next read.
+let pendingSearchRead;
+async function searchMetadata(file,signal,entry){
+  while(pendingSearchRead){
+    await pendingSearchRead;
+    signal.throwIfAborted();
+  }
+  let release;
+  pendingSearchRead=new Promise(resolve=>{release=resolve;});
+  try{return await readMetadata(file,signal,entry,false);}
+  finally{pendingSearchRead=null;release();}
+}
 function flavorSearch(initial){
   sheet('查找角色卡',[]);$('sheet').dataset.view='flavor';
   const area=$('items'),q=el('input'),scope=el('details',null,'flavorOptions'),grid=el('div',null,'flavorGrid');
@@ -4301,9 +4673,25 @@ function flavorSearch(initial){
   let ranges,submitted='',quick=[],expanded=new Set(),composing=false;
   let paged=false,queue=[],scanned=new Map(),results=[],running=false,total=0,limit=20,terms=[],failed=new Set(),overflow=null,sourceVersion;
   const cap=180;
+  let lastFailure='',held=false,deferred=false;
+  // A scan can finish between pointerdown and click. Keep that row mounted.
+  list.addEventListener('pointerdown',e=>{
+    if(!e.isPrimary||held)return;
+    held=true;
+    const release=()=>{
+      client.removeEventListener('pointerup',release,true);
+      client.removeEventListener('pointercancel',release,true);
+      client.removeEventListener('blur',release);
+      held=false;
+      setTimeout(()=>{if(deferred&&list.isConnected)paint();},0);
+    };
+    client.addEventListener('pointerup',release,true);
+    client.addEventListener('pointercancel',release,true);
+    client.addEventListener('blur',release);
+  });
   function reset(){
     stopPanelTask();quick=[];submitted='';expanded.clear();running=false;paged=false;queue=[];results=[];scanned.clear();failed.clear();total=0;limit=20;overflow=null;
-    count=0;list.replaceChildren();progress();
+    count=0;lastFailure='';list.replaceChildren();progress();
   }
   let count=0;
   function progress(){
@@ -4315,21 +4703,36 @@ function flavorSearch(initial){
 
     more.hidden=count<=limit;clear.hidden=!q.value&&!submitted;
     const prefix=submitted&&q.value.trim()!==submitted?'上次「'+submitted.slice(0,18)+'」 · ':'';
-    status.textContent=submitted?prefix+(running?'搜索中':overflow?'本批已满':partial?'已暂停':'扫描结束')+' · '+scanned.size+' / '+total+' 张 · '+count+' 张匹配'+(failed.size?' · '+failed.size+' 张未能读取':''):'全部角色 · '+count+' 张';
+    status.textContent=submitted?prefix+(running?'搜索中':overflow?'本批已满':partial?'已暂停':'扫描结束')+' · '+scanned.size+' / '+total+' 张 · '+count+' 张匹配'+(failed.size?' · '+failed.size+' 张未能读取 · '+lastFailure:''):'全部角色 · '+count+' 张';
+  }
+  function locateHit(hit,identity){
+    const ref=hit.index===null?null:identity.refs[hit.index];
+    hit.target=noteTarget(identity,ref);
+    if(!hit.target){
+      hit.cardTarget=noteTarget(identity);
+      hit.ref=ref;
+      hit.problem=!hit.cardTarget?'缺少角色标识':ref?'开场标识重复':'缺少开场标识';
+    }
+    return hit;
   }
   async function jump(hit,b){
     stopPanelTask();running=false;progress();
     const signal=beginPanelTask();b.disabled=true;
     try{
       const files=hosted.list(),file=files.find(f=>f.name===hit.filename);
-      if(!file)throw Error();
+      if(!file)throw Error('removed');
       const snapshot=await hosted.inspectFile(file,signal,files);
-      const match=flavorMatches(snapshot,ranges,terms,privateNotes,privateTags)
-        .find(x=>x.target&&noteAddress(x.target)===noteAddress(hit.target));
+      const possible=flavorMatches(snapshot,ranges,terms,privateNotes,privateTags);
+      const match=possible.find(x=>hit.target?x.target&&x.target.ref===hit.target.ref&&sameNoteCard(hit.target,x.target,snapshot.identity.files):
+        !x.target&&x.index!==null&&snapshot.identity.refs[x.index]===hit.ref);
       if(signal.aborted)return;
-      if(!match)throw Error();
-      await jumpResult(match.target);
-    }catch{if(!signal.aborted)status.textContent='这条内容已变化，请刷新变更后重试。';}
+      const target=hit.target?match?.target:noteTarget(snapshot.identity);
+      if(!match||!target||!hit.target&&noteAddress(target)!==noteAddress(hit.cardTarget)){
+        status.textContent='这条内容已变化，请刷新变更后重试。';return;
+      }
+      const ok=await jumpResult(target);
+      if(ok&&!hit.target&&!disposed)findOpening();
+    }catch(error){if(!signal.aborted)status.textContent=readerError(error);}
     finally{b.disabled=false;}
   }
   function browse(){
@@ -4342,7 +4745,8 @@ function flavorSearch(initial){
         status.textContent='卡库已变化，请重新搜索。';return;
       }
       stopPanelTask();$('sheet').close();
-      await library.select(row.id,preferredTrials(row.id));
+      const ok=await library.select(row.id,preferredTrials(row.id));
+      if(ok===false&&!disposed)sheet('未能打开角色卡',[['返回搜索',()=>flavorSearch(submitted)]],localItem?.readError||'卡库已变化，请重新搜索。');
     });
     b.className='cardSearchRow';b.dataset.cardId=String(row.id);
     const label=el('span'),head=el('strong'),detail=el('small');
@@ -4357,8 +4761,8 @@ function flavorSearch(initial){
     label.append(head,detail);b.append(thumb({name:row.filename,title:row.title}),label);return b;
   }
   function story(hit){
-      const b=tool('',()=>jump(hit,b));b.className='storyHit';b.disabled=!hit.target;
-      b.append(el('strong',hit.name+' · '+(hit.index===null?'角色':'开场 '+(hit.index+1))),el('small',hit.filename+(hit.target?'':' · 无法唯一定位')));
+      const b=tool('',()=>jump(hit,b));b.className='storyHit';b.disabled=!hit.target&&!hit.cardTarget;
+      b.append(el('strong',hit.name+' · '+(hit.index===null?'角色':'开场 '+(hit.index+1))),el('small',hit.filename+(hit.target?'':' · '+hit.problem+(hit.cardTarget?' · 进入角色选开场':''))));
       const excerpts=new Map();
       for(const part of hit.parts){
         const text=part.before+part.word+part.after;
@@ -4378,7 +4782,10 @@ function flavorSearch(initial){
       }
       return b;
   }
+  const mounted=new WeakMap();
   function paint(){
+    if(held){deferred=true;progress();return;}
+    deferred=false;
     const groups=new Map();
     for(const row of quick)groups.set(row.filename,{row,hits:[]});
     for(const hit of [...results].sort((a,b)=>b.score-a.score)){
@@ -4390,8 +4797,13 @@ function flavorSearch(initial){
     const nodes=[];
     for(const [key,{row,hits}] of groups){
       if(nodes.length>=limit)break;
+      const primary=row||hits.shift(),cached=mounted.get(primary);
+      if(cached&&cached.hits.length===hits.length&&hits.every((hit,i)=>hit===cached.hits[i])){
+        nodes.push(cached.group);continue;
+      }
       const group=el('div',null,'cardMatches');
-      group.append(row?quickRow(row):story(hits.shift()));
+      mounted.set(primary,{group,hits});
+      group.append(row?quickRow(row):story(primary));
       if(hits.length){
         const d=el('details');d.open=expanded.has(key);
         d.append(el('summary','另有 '+hits.length+' 条开场命中'));
@@ -4402,7 +4814,10 @@ function flavorSearch(initial){
       }
       nodes.push(group);
     }
-    list.replaceChildren(...nodes);progress();
+    const keep=new Set(nodes);
+    for(const child of [...list.children])if(!keep.has(child))child.remove();
+    nodes.forEach((node,i)=>{if(list.children[i]!==node)list.insertBefore(node,list.children[i]??null);});
+    progress();
   }
   async function run(mode){
     if(mode==='new'){
@@ -4440,22 +4855,26 @@ function flavorSearch(initial){
     while((queue.length||overflow)&&results.length<cap){
       const file=overflow?.file??queue.at(-1),offset=overflow?.offset??0;
       try{
-        const snapshot=await readMetadata(file,signal,raw.get(file.name));
+        const snapshot=await searchMetadata(file,signal,raw.get(file.name));
         if(signal.aborted)return;
         const notes=notesFor(snapshot.cardKey),tags=tagsFor(snapshot.cardKey);
         if(notes.length||tags.length)snapshot.identity=await identifyMetadata(snapshot,signal,files);
-        const hits=flavorMatches(snapshot,ranges,terms,notes,tags);
+        const hits=flavorMatches(snapshot,ranges,terms,notes,tags,offset+cap-results.length+1);
         const batch=hits.slice(offset,offset+cap-results.length);
-        if(batch.length&&!snapshot.identity){
-          const identity=await identifyMetadata(snapshot,signal,files);
-          for(const hit of batch)hit.target=noteTarget(identity,hit.index===null?null:identity.refs[hit.index]);
+        if(batch.length){
+          const identity=snapshot.identity??await identifyMetadata(snapshot,signal,files);
+          for(const hit of batch){
+            // Detach excerpts from potentially very large source strings.
+            for(const part of hit.parts)for(const key of ['before','word','after'])part[key]=Array.from(part[key]).join('');
+            locateHit(hit,identity);
+          }
         }
         if(signal.aborted)return;
         results.push(...batch);
         if(offset+batch.length<hits.length){overflow={file,offset:offset+batch.length};break;}
-      }catch{if(signal.aborted)return;failed.add(file.name);}
+      }catch(error){if(signal.aborted)return;lastFailure=readerError(error);failed.add(file.name);}
       scanned.set(file.name,stamp(file));queue.pop();overflow=null;
-      if(performance.now()-last>14||scanned.size%8===0){
+      if(performance.now()-last>8||scanned.size%8===0){
         if(results.length!==painted&&performance.now()-updated>220){paint();painted=results.length;updated=performance.now();}else progress();
         await new Promise(resolve=>setTimeout(resolve,12));
         if(signal.aborted)return;
@@ -4932,7 +5351,7 @@ function refreshLive(jump=true){
         const copy=document.createElement('button');copy.textContent='复制详情';
         copy.onclick=async()=>{
           try{await client.navigator.clipboard.writeText(pending.details);copy.textContent='已复制';}
-          catch{sheet('长按复制详情',[],pending.details);}
+          catch{manualCopy('脱敏错误详情',pending.details);}
         };row.append(copy);
       }
       if(!pending.roll){
@@ -5168,7 +5587,7 @@ function syncMarks(){
 function mark(list){
   const v=bookmark();
   if(library&&!localItem?.count)return;
-  if(list===saves&&!v){sheet('无法收藏',[],'当前环境无法生成开场摘要。请使用安全上下文或 localhost。');return;}
+  if(list===saves&&!v){sheet('无法收藏',[],'无法核对本条开场的内容标识，请重新读取角色卡。');return;}
   const id=list===saves?bookmarkKey(v.cardKey,v.ref):markId();
   if(list.has(id))list.delete(id);
   else if(list===saves)list.set(id,v);
@@ -5307,11 +5726,12 @@ function marked(list,name){
       }
       const ok=await library.locate(entry);
       if(ok===undefined||disposed)return;
+      if(!ok&&localItem?.readError){sheet('暂时无法读取收藏',[],localItem.readError);return;}
       entry.invalid=!ok;
       if(!ok)sheet('收藏已失效',[['移除此收藏',()=>{saves.delete(key);saveLocal();syncMarks();}]],'未找到唯一匹配的角色或开场，没有跳转到其他开场。');
     }]);
   }
-  sheet(name,options,list===likes?'仅显示本卡喜欢的开场，关闭酒果后清空。':(options.length?'保存在当前浏览器，按原文定位。序号为收藏时的位置。':'还没有收藏，点星标记下开场。'));
+  sheet(name,options,list===likes?'仅显示本卡喜欢的开场，关闭酒果后清空。':(options.length?(storageProblem?'本地存储不可用，新收藏仅本次有效。':'保存在当前浏览器，按原文定位。序号为收藏时的位置。'):'还没有收藏，点星标记下开场。'));
 }
 function findOpening(){
   const count=library?localItem?.count:lines[index].length;
