@@ -1,6 +1,13 @@
-# 酒果 v0.5.3
+# 酒果 v0.5.4
 
 在 SillyTavern 和支持第三方扩展的 TauriTavern 里，刷一刷已经收藏的角色卡，看看会遇见谁。
+
+## v0.5.4 更新
+
+- 修复 TT 试吃思考内容折叠的兼容性：区分请求思考和宿主自动解析设置，兼容自定义边界、空字段及重复内容。实际可显示的内容仍取决于宿主返回。
+- 精修 API 连接、角色资料与世界书等深层菜单：档案与模型信息更清晰，统一返回、进入和关闭的操作，改善窄屏换行及焦点恢复。
+- 悬浮窗图标可调节 5%–100% 透明度，支持保存及恢复默认大小与透明度。
+- 66 项单元测试及待发布脚本的流式试吃、深层菜单、六款图标隔离浏览器回归通过；尚未验证真实 TT iOS / 日用 ST。
 
 ## v0.5.3 更新
 
@@ -37,7 +44,7 @@
 
 两个渠道请勿同时启用。v0.5.1 起仅维护酒馆原生扩展；助手历史版保留供旧用户参考。
 
-- **酒馆原生扩展** 推荐按下方仓库地址安装。也可[下载独立扩展 ZIP](https://raw.githubusercontent.com/tomatomatoooo/jiuguo/main/downloads/Jiuguo-extension.zip)，解压后将 jiuguo 文件夹放在第三方扩展目录。手动解压的版本不支持 Git 原生更新。
+- **酒馆原生扩展** 推荐按下方仓库地址安装。也可[下载历史独立扩展 ZIP（v0.5.3）](https://raw.githubusercontent.com/tomatomatoooo/jiuguo/main/downloads/Jiuguo-extension.zip)，解压后将 jiuguo 文件夹放在第三方扩展目录。手动解压的版本不支持 Git 原生更新；v0.5.4 请通过仓库地址安装或原生更新。
 - **酒馆助手（历史版 v0.5.0，暂缓发行）** [下载历史助手脚本 JSON](https://raw.githubusercontent.com/tomatomatoooo/jiuguo/a7154cf19673cb0abc6a090bfa70ba9f453e2194/downloads/Jiuguo-helper.json)。此文件不再随当前独立扩展更新。
 
 在酒馆的扩展管理中选择「安装扩展」，粘贴下面的仓库地址，安装后刷新，再从魔法棒菜单打开「🍒 酒果」，或点击扩展设置中的双樱桃入口。收起后，两处都能回到原来的阅读位置。
