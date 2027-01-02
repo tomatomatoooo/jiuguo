@@ -1,6 +1,6 @@
 // Shared host adapter. Installer is evaluated once in the extension or helper realm.
 (()=>{
-  const releaseConfig={"version":"0.5.5","repository":"tomatomatoooo/jiuguo","publicKey":""};
+  const releaseConfig={"version":"0.5.6","repository":"tomatomatoooo/jiuguo","publicKey":""};
   const owner=window;
   const host=owner.parent!==owner && owner.parent.SillyTavern ? owner.parent : owner;
   const doc=host.document;
@@ -1117,10 +1117,13 @@ function importJournal(){
   const journal=importJournal();
   function cardList(){
     const records=new Map();
-    for(const c of context()?.characters??[]){
+    const source=context()?.characters??[];
+    let hostIndex=-1;
+    for(const c of source){
+      hostIndex++;
       if(!safeName(c?.avatar)||!/\.png$/i.test(c.avatar)||records.has(c.avatar))continue;
       const name=typeof c.name==='string'?c.name:'', character=typeof c.data?.name==='string'?c.data.name:'';
-      records.set(c.avatar,{name:c.avatar,title:name||character||c.avatar.replace(/\.png$/i,''),character,
+      records.set(c.avatar,{hostIndex,name:c.avatar,title:name||character||c.avatar.replace(/\.png$/i,''),character,
         uid:c.data?.uuid??c.data?.id??c.data?.extensions?.uuid});
     }
     return [...records.values()];
@@ -1178,7 +1181,9 @@ function importJournal(){
       journal.stop();idleFruit.cleanup();initFruit();journal.start();
     }
     if(layer){reader?.floating.restore();return;}
+    let directory=context()?.characters,dirLength=directory?.length;
     const files=cardList();
+    let feedFiles=files;
     if(!files.length)say('酒果 · 尚未读到 PNG 角色，仍可查看手记和设置。');
     const container=doc.createElement('dialog');
     container.id='encounter-reader';
@@ -1205,7 +1210,21 @@ function importJournal(){
     for(const type of ['click','submit','keydown'])root.addEventListener(type,checkScope,true);
     const encounterHost={
       context,host,root,floating,journal,inspectFile,updateNotice,scope:readerScope(),readError:readerError,minimize:floating.minimize,body:root.querySelector('.encounterRoot'),close,
-      themeStyle,files,list:cardList,thumbnail:name=>safeName(name)?new URL(hostPath('/thumbnail?type=avatar&file='+encodeURIComponent(name)),host.location.href).href:'',
+      themeStyle,files,
+      list:cardList,
+      feedFiles:()=>feedFiles,
+      refreshDirectory(snapshot){
+        directory=context()?.characters;dirLength=directory?.length;
+        return feedFiles=snapshot??cardList();
+      },
+      directorySame(file){
+        const rows=context()?.characters;
+        if(!rows||rows!==directory||rows.length!==dirLength)return false;
+        if(!file)return true;
+        const c=rows[file.hostIndex],uid=c?.data?.uuid??c?.data?.id??c?.data?.extensions?.uuid;
+        return c?.avatar===file.name&&(!stable(file.uid)||!stable(uid)||stable(file.uid)===stable(uid));
+      },
+      thumbnail:name=>safeName(name)?new URL(hostPath('/thumbnail?type=avatar&file='+encodeURIComponent(name)),host.location.href).href:'',
       async verify(card,file,target){
         const files=cardList(),current=files.find(f=>f.name===file.name);
         if(!current||stable(current.uid)&&stable(current.uid)!==stable(card.uid))return false;
@@ -1226,8 +1245,10 @@ function importJournal(){
               h.getUint32(16)*h.getUint32(20)<=16000000?blob:null;
           }).catch(()=>null);
         try{
-          const {card}=await readMetadata(file,signal);
-          const latest=context()?.characters?.find(c=>c?.avatar===name);
+          const cached=context()?.characters?.[file.hostIndex];
+          const {card}=await readMetadata(file,signal,cached?.avatar===name?cached:undefined);
+          const rows=context()?.characters,at=rows?.[file.hostIndex];
+          const latest=at?.avatar===name?at:rows?.find(c=>c?.avatar===name);
           if(!latest)throw Error('removed');
           const uid=stable(latest.data?.uuid??latest.data?.id??latest.data?.extensions?.uuid);
           if(uid&&uid!==stable(card.uid))throw Error('changed');
@@ -1792,6 +1813,87 @@ function firstTurn(card,slot,input,external,config={}){
 
 
 const identity=(value,file)=>stable(value.uid)?'i:'+value.uid:'f:'+file.name;
+// The directory is shuffled once by libraryFeed. Reuse that permutation on the
+// first draw, and only shuffle the remaining IDs again at a round boundary.
+function randomRounds(deck,random){
+  let bag=null,recent=[],store,reset=false;
+  const lines=new Map();
+  const token=id=>JSON.stringify([deck[id].name,stable(deck[id].uid)]);
+  function sync(active,added,removed){
+    if(!bag)return;
+    for(const id of removed){lines.delete(id);store?.forget(token(id));}
+    if(!bag.length)return;
+    bag=bag.filter(id=>active.has(id));
+    for(const id of added){
+      const pos=Math.floor(random()*(bag.length+1));
+      bag.push(id);
+      [bag[pos],bag[bag.length-1]]=[id,bag[pos]];
+    }
+  }
+  function prepare(ids,state,current){
+    if(!bag){
+      store=state;
+      recent=state?.recent??[];
+      bag=state?.seen.size?ids.filter(id=>!state.seen.has(token(id))).reverse():ids.slice().reverse();
+      state?.seen.clear();
+    }
+    if(!bag.length){
+      reset=true;bag=ids.slice().reverse();
+      for(let i=bag.length-1;i>0;i--){
+        const j=Math.floor(random()*(i+1));
+        [bag[i],bag[j]]=[bag[j],bag[i]];
+      }
+      const avoid=new Set(recent.slice(-Math.min(8,Math.ceil(ids.length/3))));
+      const end=bag.length-1;
+      for(let i=end;i>=0;i--){
+        if(bag[i]===current||avoid.has(token(bag[i])))continue;
+        [bag[i],bag[end]]=[bag[end],bag[i]];break;
+      }
+    }
+    if(bag.length>1&&bag.at(-1)===current){
+      const i=Math.floor(random()*(bag.length-1)),end=bag.length-1;
+      [bag[i],bag[end]]=[bag[end],bag[i]];
+    }
+    return bag.at(-1);
+  }
+  function draw(){
+    const id=bag.pop(),key=token(id);
+    recent=[...recent.slice(-7),key];
+    store?.draw(key,recent,reset);reset=false;
+    return id;
+  }
+  async function opening(id,card,signal){
+    const list=card.openings,key=token(id),uid=stable(card.uid);
+    if(list.length<2){
+      lines.delete(id);store?.single(key);
+      return 0;
+    }
+    const old=lines.get(id)??await store?.load(key);
+    if(signal.aborted)return;
+    // Repeated equal refs are distinct slots. Use an occurrence suffix, never text.
+    const counts=new Map();
+    const refs=list.map(o=>{
+      const count=counts.get(o.ref)??0;counts.set(o.ref,count+1);
+      return JSON.stringify([o.ref,count]);
+    });
+    const present=new Set(refs),used=new Set(old?.uid===uid?old.used.filter(k=>present.has(k)):[]);
+    let pool=refs.filter(k=>!used.has(k));
+    if(!pool.length){
+      used.clear();pool=refs.filter(k=>k!==old?.last);
+    }
+    const last=pool[Math.floor(random()*pool.length)];
+    used.add(last);
+    const next={uid,used:[...used],last};
+    lines.set(id,next);
+    if(!counts.has('')&&!counts.has(undefined))store?.save(key,next,()=>{
+      // Retain only unsaved progress in memory; do not keep a second library-wide index.
+      if(lines.get(id)===next)lines.delete(id);
+    });
+    return refs.indexOf(last);
+  }
+  return {sync,prepare,draw,opening,clear(){bag=null;lines.clear();recent=[];store=null;}};
+}
+
 // One file per visit, only opaque indices retained in the navigation stack.
 function libraryFeed(files,publish,random=Math.random,host=null){
   const deck=Array.from(files).filter(file=>/\.png$/i.test(file.name));
@@ -1800,13 +1902,15 @@ function libraryFeed(files,publish,random=Math.random,host=null){
     const j=Math.floor(random()*(i+1));
     [deck[i],deck[j]]=[deck[j],deck[i]];
   }
+  const randomBag=randomRounds(deck,random);
   const trail=[],nextSlot=new Map(),notes=new Map(),lastSeen=new Map();
   const known=new Map(deck.map((f,id)=>[f.name,id]));
   let activeIds=deck.map((_,id)=>id),activeSet=new Set(activeIds),lastRandom;
+  let positions=new Map(activeIds.map((id,i)=>[id,i]));
   function refresh(snapshot){
     if(!host?.list)return;
     const present=new Set(),added=[];
-    for(const file of snapshot??host.list()){
+    for(const file of host.refreshDirectory?.(snapshot)??snapshot??host.list()){
       if(!/\.png$/i.test(file.name)||present.has(file.name))continue;
       present.add(file.name);
       let id=known.get(file.name);
@@ -1815,9 +1919,17 @@ function libraryFeed(files,publish,random=Math.random,host=null){
       }else deck[id]=file;
       if(!activeSet.has(id))added.push(id);
     }
-    activeIds=activeIds.filter(id=>present.has(deck[id].name)&&known.get(deck[id].name)===id);
+    const removed=[];
+    activeIds=activeIds.filter(id=>{
+      if(present.has(deck[id].name)&&known.get(deck[id].name)===id)return true;
+      removed.push(id);return false;
+    });
     for(let i=added.length-1;i>0;i--){const j=Math.floor(random()*(i+1));[added[i],added[j]]=[added[j],added[i]];}
     activeIds.push(...added);activeSet=new Set(activeIds);
+    if(added.length||removed.length){
+      positions=new Map(activeIds.map((id,i)=>[id,i]));
+      randomBag.sync(activeSet,added,removed);
+    }
   }
   // Shallow catalogs sometimes omit the UID even when the full card has one.
   // A new card reusing the filename and opening must not inherit old trials.
@@ -1890,10 +2002,13 @@ function libraryFeed(files,publish,random=Math.random,host=null){
     const item=trail[cursor];
     const opening=card.openings[item.index];
     const key=keyFor(item.id,opening);
-    if(opening)lastSeen.set(item.id,key);
+    if(opening){
+      lastSeen.set(item.id,key);
+      if(item.randomVisit)item.visitedRef=opening.ref;
+    }
     const {value,limited}=preview(opening?.body,card.name);
     publish({readError:card.readError,picture:card.picture,raw:opening?.body,rules:card.rules,profile:card.trial?.profile,ref:opening?.ref,cardKey:identity(card,deck[item.id]),filename:deck[item.id].name,file:host?card.file:(card.image?deck[item.id]:null), name:card.name || '未命名角色',
-      id:item.id,number:Math.max(1,activeIds.indexOf(item.id)+1),total:activeIds.length,canBack:hasBack(),
+      id:item.id,number:Math.max(1,(positions.get(item.id)??0)+1),total:activeIds.length,canBack:hasBack(),
       count:card.openings.length,index:item.index,slot:opening?.slot,key,
       body:card.readError||value || (opening?'此开场依赖特殊格式，暂时无法预览。':'没有可读取的开场白。'),
       limited,draft:notes.get(key)??''});
@@ -1904,13 +2019,15 @@ function libraryFeed(files,publish,random=Math.random,host=null){
       if(!card || card.openings.length<2) return;
       const item=trail[cursor],size=card.openings.length;
       revision++;
+
       item.index=(item.index+side+size)%size;
       if(item.ref)item.ref=card.openings[item.index].ref;
       nextSlot.set(item.id,(item.index+1)%size);
       display();
       return;
     }
-    refresh();
+    const pure=!!host;
+    if(!pure||target||!host.directorySame?.())refresh();
     if(target){
       if(!activeSet.has(target.id))return false;
       trail.splice(cursor+1);trail.push(target);cursor=trail.length-1;
@@ -1922,10 +2039,22 @@ function libraryFeed(files,publish,random=Math.random,host=null){
       if(at<trail.length)cursor=at;
       else{
         if(!activeIds.length){invalidate();task?.abort();card=null;publish({name:'卡库暂时为空',total:0,number:0,canBack:false,count:0});return;}
-        let pos=(activeIds.indexOf(lastRandom)+1)%activeIds.length;
-        if(activeIds.length>1&&activeIds[pos]===trail[cursor]?.id)pos=(pos+1)%activeIds.length;
-        const id=activeIds[pos];lastRandom=id;
-        trail.splice(cursor+1);trail.push({id});cursor=trail.length-1;
+        const current=trail[cursor]?.id;
+        let id;
+        if(pure){
+          const next=randomBag.prepare(activeIds,host.randomState,current);
+          if(host.directorySame&&!host.directorySame(deck[next])){
+            refresh();
+            if(!activeIds.length)return move(1);
+            randomBag.prepare(activeIds,host.randomState,current);
+          }
+          id=randomBag.draw();
+        }else{
+          let pos=((positions.get(lastRandom)??-1)+1)%activeIds.length;
+          if(activeIds.length>1&&activeIds[pos]===current)pos=(pos+1)%activeIds.length;
+          id=activeIds[pos];lastRandom=id;
+        }
+        trail.splice(cursor+1);trail.push({id,automatic:pure,randomVisit:pure});cursor=trail.length-1;
       }
     }else return;
     if(trail.length>256){trail.shift();cursor--;}
@@ -1970,6 +2099,15 @@ function libraryFeed(files,publish,random=Math.random,host=null){
       }else item.index=card.openings.indexOf(hits[0]);
     }
     const size=card.openings.length;
+    if(item.visitedRef&&card.openings[item.index]?.ref!==item.visitedRef){
+      const at=card.openings.findIndex(o=>o.ref===item.visitedRef);
+      if(at>=0)item.index=at;
+    }
+    if(!size&&item.automatic&&!item.invalid){
+      await randomBag.opening(item.id,card,controller.signal);
+      if(controller.signal.aborted)return;
+      item.automatic=false;
+    }
     if(size&&item.search){
       const seen=lastSeen.get(item.id),preferred=item.preferred??[];
       const choices=[...(preferred.includes(seen)?[seen]:[]),...preferred,seen].filter(Boolean);
@@ -1977,7 +2115,11 @@ function libraryFeed(files,publish,random=Math.random,host=null){
       delete item.search;delete item.preferred;
     }
     if(size && (item.index===undefined || item.index>=size)){
-      item.index=(nextSlot.get(item.id)??Math.floor(random()*size))%size;
+      if(item.automatic){
+        const selected=await randomBag.opening(item.id,card,controller.signal);
+        if(controller.signal.aborted)return;
+        item.index=selected;item.automatic=false;
+      }else item.index=(nextSlot.get(item.id)??Math.floor(random()*size))%size;
       nextSlot.set(item.id,(item.index+1)%size);
     }
     display();return !item.invalid;
@@ -2011,8 +2153,77 @@ function libraryFeed(files,publish,random=Math.random,host=null){
   clearSessions(){notes.clear();overrides.clear();},
   close(){
     closed=true;invalidate();overrides.clear();task?.abort();card=null;books=[];deck.length=0;trail.length=0;
-    notes.clear();nextSlot.clear();lastSeen.clear();known.clear();activeIds=[];activeSet.clear();
+    randomBag.clear();positions.clear();notes.clear();nextSlot.clear();lastSeen.clear();known.clear();activeIds=[];activeSet.clear();
   }};
+}
+
+// IndexedDB lives in the existing account scope. Read only the current round's keys
+// at startup. Opening queues are looked up on demand, never as part of catalog loading.
+async function restoreRandomState(){
+  if(!db||disposed||db.name!==readerScope()||!client.IDBKeyRange)return;
+  const maxCards=20000,maxLines=4096;
+  const range=name=>client.IDBKeyRange.bound([name],[name,[]],false,true);
+  const seenRange=range('draw-v1'),lineRange=range('lines-v1');
+  const drawn=key=>['draw-v1',key],line=key=>['lines-v1',key];
+  let enabled=true,cardCount=0,lineCount=0;
+  const read=request=>new Promise((resolve,reject)=>{
+    request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+  });
+  const usable=()=>enabled&&!disposed&&db&&db.name===readerScope();
+  function write(fn,committed){
+    if(!usable())return;
+    try{
+      const tx=db.transaction('reader','readwrite');
+      tx.onabort=()=>{enabled=false;};
+      if(committed)tx.oncomplete=committed;
+      fn(tx.objectStore('reader'));
+    }catch{enabled=false;}
+  }
+  try{
+    const store=db.transaction('reader').objectStore('reader');
+    const [keys,recent,total]=await Promise.all([
+      read(store.getAllKeys(seenRange,maxCards+1)),read(store.get('draw-recent-v1')),read(store.count(lineRange))
+    ]);
+    if(!usable())return;
+    lineCount=total;cardCount=keys.length;
+    hosted.randomState={
+      seen:new Set(keys.map(k=>k[1])),
+      recent:Array.isArray(recent)?recent.filter(k=>typeof k==='string').slice(-8):[],
+      draw(key,tail,reset){
+        if(reset)cardCount=0;
+        if(key.length>384||++cardCount>maxCards){
+          write(s=>s.delete(seenRange));enabled=false;return;
+        }
+        write(s=>{
+          if(reset)s.delete(seenRange);
+          s.put(1,drawn(key));s.put(tail,'draw-recent-v1');
+        });
+      },
+      forget(key){write(s=>{s.delete(drawn(key));s.delete(line(key));});},
+      single(key){if(lineCount)write(s=>s.delete(line(key)));},
+      async load(key){
+        if(!usable()||!lineCount)return;
+        try{
+          const value=await read(db.transaction('reader').objectStore('reader').get(line(key)));
+          if(value&&Array.isArray(value.used)&&value.used.length<=128&&value.used.every(v=>typeof v==='string'))return value;
+        }catch{enabled=false;}
+      },
+      save(key,value,committed){
+        if(key.length>384||value.used.length>128||JSON.stringify(value).length>2048){
+          this.single(key);return;
+        }
+        let stored=false;
+        write(s=>{
+          const check=s.getKey(line(key));
+          check.onsuccess=()=>{
+            if(!check.result&&lineCount>=maxLines)return;
+            if(!check.result)lineCount++;
+            s.put(value,line(key));stored=true;
+          };
+        },()=>{if(stored)committed();});
+      }
+    };
+  }catch{ /* Restricted storage: continue with the in-memory shuffle. */ }
 }
 
 
@@ -3852,12 +4063,13 @@ async function syncPen(){
   const version=noteVersion;
   const active=()=>!disposed&&item===localItem&&pen.isConnected&&version===noteVersion;
   // With no saved notes, defer catalog and profile checks until the first edit.
-  const lookup=async()=>{
-    const identity=await noteIdentity(item,card,hosted.list());
+  const lookup=async(previewOnly=false)=>{
+    const files=previewOnly&&hosted.directorySame?.()?hosted.feedFiles():hosted.list();
+    const identity=await noteIdentity(item,card,files);
     const targets=[noteTarget(identity),noteTarget(identity,item.ref||'')];
     return {identity,targets,values:targets.map(t=>resolveNote(privateNotes,t,identity.files))};
   };
-  const match=privateNotes.length?await lookup():null;
+  const match=privateNotes.length?await lookup(true):null;
   if(!active())return;
   const marked=!!match?.values.some(v=>v.record);
   pen.classList.toggle('written',marked);pen.setAttribute('aria-label',marked?'随手记，已有备注':'随手记');
@@ -3866,7 +4078,7 @@ async function syncPen(){
   if(entry)entry.disabled=false;
   pen.onclick=async e=>{
     e.stopPropagation();
-    const {identity,targets,values}=match??await lookup();
+    const {identity,targets,values}=await lookup();
     if(!active()||$('sheet').open)return;
     if(noteReadFailed||values.every(v=>v.blocked))return showNoteProfile();
     const i=values[0].blocked||(!values[1].blocked&&!values[0].record&&values[1].record)?1:0;
@@ -5915,7 +6127,7 @@ restoreLocal().then(async()=>{
   renderPerson();
   const value=hosted?prefs.skin:(location.hash.slice(1)||prefs.skin);
   if(hosted)chooseSkin(peelSaved?.base??value,peelSaved);else chooseSkin(value);
-  if(hosted){library.move(1);initUpdates();}else {move(0);guideIntro();}
+  if(hosted){await restoreRandomState();if(disposed)return;library.move(1);initUpdates();}else {move(0);guideIntro();}
 });
 async function openLore(){
   const item=localItem;
